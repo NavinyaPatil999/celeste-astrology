@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://esm.sh https://accounts.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https://res.cloudinary.com https://lh3.googleusercontent.com https://picsum.photos; connect-src 'self' http://localhost:4000 ws://localhost:4000 https://api.markoai.in wss://api.markoai.in https://api.openai.com ws: wss:; frame-src https://accounts.google.com; font-src 'self' https://fonts.gstatic.com; object-src 'none'; frame-ancestors 'none';" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Triber AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Poppins', 'system-ui', '-apple-system', 'sans-serif'],
+            },
+            colors: {
+              blue: {
+                50:  '#e8edf4',
+                100: '#d1dbe9',
+                200: '#a3b7d3',
+                300: '#7593bd',
+                400: '#476fa7',
+                500: '#1e4f8a',
+                600: '#1B3A5C',
+                700: '#152d49',
+                800: '#0f2036',
+                900: '#091323',
+              }
+            }
+          }
+        }
+      }
+    </script>
+    <style>
+      /* Hide scrollbar for Chrome, Safari and Opera */
+      .no-scrollbar::-webkit-scrollbar {
+        display: none;
+      }
+      /* Hide scrollbar for IE, Edge and Firefox */
+      .no-scrollbar {
+        -ms-overflow-style: none;  /* IE and Edge */
+        scrollbar-width: none;  /* Firefox */
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react/": "https://esm.sh/react@^19.2.3/",
+    "react": "https://esm.sh/react@^19.2.3",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/"
+  }
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-gray-100 text-gray-900 antialiased overflow-hidden fixed w-full h-full">
+    <div id="root" class="h-full w-full bg-white shadow-xl relative overflow-hidden flex flex-col"></div>
+  <script type="module" src="/index.tsx"></script>
+</body>
+</html>

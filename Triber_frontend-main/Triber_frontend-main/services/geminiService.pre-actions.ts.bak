@@ -1,0 +1,210 @@
+import { ChatOpenAI } from "@langchain/openai";
+import { HumanMessage, SystemMessage, AIMessage, BaseMessage } from "@langchain/core/messages";
+import { AIResponse, AIIntent, Event } from "../types";
+
+// --- Mock Data for Context ---
+const MOCK_EVENTS: Event[] = [
+  {
+    id: "1",
+    title: "Saturday Cricket Match",
+    time: "2023-10-27T10:00:00",
+    location: "Central Park",
+    attendees: 12,
+    hostId: "user2",
+    description: "Friendly cricket match, all levels welcome.",
+    category: "Sports"
+  },
+  {
+    id: "2",
+    title: "Tech Founders Meetup",
+    time: "2023-10-28T18:00:00",
+    location: "Blue Bottle Coffee",
+    attendees: 5,
+    hostId: "user3",
+    description: "Casual networking for early stage founders.",
+    category: "Tech"
+  },
+  {
+    id: "3",
+    title: "Morning Yoga",
+    time: "2023-10-29T07:00:00",
+    location: "Community Center",
+    attendees: 8,
+    hostId: "user4",
+    description: "Sunrise yoga session.",
+    category: "Wellness"
+  }
+];
+
+const SYSTEM_INSTRUCTION = `You are the AI Agent for SocialAI, a comprehensive social networking app.
+Your capabilities include managing events, understanding user profiles, summarizing group chats, and helping users connect.
+You have memory of previous interactions in this session.
+
+**APP CONTEXT:**
+- **Chats:** Direct messages and Reddit-style community groups.
+- **Events:** Users can create, join, and view events.
+- **Profile:** Users have bios, professions, interest ratings, and photos.
+
+**CORE RULES:**
+1.  **Broad Understanding:** Do not just focus on events. Understand queries about people, specific groups, or general advice.
+2.  **Safety First:** If a request is illegal, harmful, or explicitly NSFW, return intent "UNSAFE".
+3.  **Proactive Proposals:** If the user is bored, suggest existing events or propose creating a new one.
+4.  **Brief & Human:** Keep the 'message' field conversational, short, and helpful.
+5.  **Suggestions:** Always provide 3-4 short, relevant follow-up suggestions (e.g., "Summarize Tech Group", "Update my profile", "Create event").
+6.  **Context Awareness:** Use the conversation history to answer follow-up questions (e.g., "Where is it?" refers to the previously mentioned event).
+
+**AVAILABLE INTENTS:**
+*   CREATE_EVENT: User wants to organize something.
+*   JOIN_EVENT: User wants to join an existing event.
+*   SEARCH_EVENTS: User asks what is happening.
+*   SEARCH_PEOPLE: User asks about people.
+*   GENERAL_CHAT: General assistance or chat.
+*   CLARIFY: Missing info.
+*   UNSAFE: Policy violation.
+
+**CURRENT CONTEXT:**
+Existing Events: ${JSON.stringify(MOCK_EVENTS.map(e => ({ id: e.id, title: e.title, category: e.category, time: e.time })))}
+
+**RESPONSE FORMAT:**
+You MUST respond with valid JSON only (no markdown, no code fences). Use this schema:
+{
+  "intent": "CREATE_EVENT" | "JOIN_EVENT" | "SEARCH_EVENTS" | "SEARCH_PEOPLE" | "GENERAL_CHAT" | "CLARIFY" | "UNSAFE",
+  "message": "A short, conversational response to the user.",
+  "clarification_question": "If intent is CLARIFY, ask for the missing information here.",
+  "proposals": [{"id": "", "title": "", "time": "", "location": "", "attendees": 0, "hostId": "", "description": "", "category": ""}],
+  "safety_flag": false,
+  "action_required": false,
+  "suggested_actions": ["suggestion1", "suggestion2", "suggestion3"]
+}
+Only "intent" and "message" are required. Include other fields as needed.`;
+
+// --- In-Memory Conversation History (LangChain BaseMessage format) ---
+let conversationHistory: BaseMessage[] = [];
+
+// --- Singleton LangChain model instances ---
+let chatModel: ChatOpenAI | null = null;
+let summaryModel: ChatOpenAI | null = null;
+
+function getChatModel(): ChatOpenAI {
+  if (!chatModel) {
+    chatModel = new ChatOpenAI({
+      openAIApiKey: process.env.OPENAI_API_KEY,
+      model: "gpt-4o-mini",
+      maxTokens: 1024,
+      temperature: 0.7,
+    });
+  }
+  return chatModel;
+}
+
+function getSummaryModel(): ChatOpenAI {
+  if (!summaryModel) {
+    summaryModel = new ChatOpenAI({
+      openAIApiKey: process.env.OPENAI_API_KEY,
+      model: "gpt-4o-mini",
+      maxTokens: 512,
+      temperature: 0.3,
+    });
+  }
+  return summaryModel;
+}
+
+/**
+ * Extract clean JSON from a response that may contain markdown code fences.
+ */
+function extractJson(text: string): string {
+  const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fenceMatch) return fenceMatch[1].trim();
+  return text.trim();
+}
+
+export const sendMessageToGemini = async (userMessage: string): Promise<AIResponse> => {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return {
+      intent: AIIntent.GENERAL_CHAT,
+      message: "API Key is missing. Please set the OPENAI_API_KEY environment variable.",
+      suggested_actions: ["Retry", "Check settings"],
+    };
+  }
+
+  try {
+    const model = getChatModel();
+
+    // Add user message to LangChain history
+    conversationHistory.push(new HumanMessage(userMessage));
+
+    // Limit history to last 6 turns (12 messages) to reduce token usage
+    if (conversationHistory.length > 12) {
+      conversationHistory = conversationHistory.slice(conversationHistory.length - 12);
+    }
+
+    // Build the full message list: system prompt + conversation history
+    const messages: BaseMessage[] = [
+      new SystemMessage(SYSTEM_INSTRUCTION),
+      ...conversationHistory,
+    ];
+
+    // Invoke the LangChain model
+    const response = await model.invoke(messages);
+
+    const responseText = typeof response.content === "string"
+      ? response.content
+      : JSON.stringify(response.content);
+
+    if (!responseText) {
+      throw new Error("Empty response from AI");
+    }
+
+    // Add AI response to history
+    conversationHistory.push(new AIMessage(responseText));
+
+    // Parse JSON (handle possible markdown code fences)
+    const cleanJson = extractJson(responseText);
+    const data = JSON.parse(cleanJson) as AIResponse;
+
+    // Fallback if no suggestions are returned
+    if (!data.suggested_actions || data.suggested_actions.length === 0) {
+      data.suggested_actions = ["Show events near me", "Create an event", "Who is nearby?"];
+    }
+
+    return data;
+  } catch (error: any) {
+    console.error("OpenAI API Error:", error);
+    const isQuotaError =
+      error?.message?.includes("429") ||
+      error?.status === 429 ||
+      error?.message?.includes("insufficient_quota");
+    return {
+      intent: AIIntent.GENERAL_CHAT,
+      message: isQuotaError
+        ? "AI quota limit reached. Please check your OpenAI billing at https://platform.openai.com/account/billing"
+        : "Sorry, I'm having trouble connecting to the network right now.",
+      suggested_actions: ["Try again later"],
+    };
+  }
+};
+
+export const getSummary = async (contentToSummarize: string): Promise<string> => {
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) return "API Key missing.";
+
+  try {
+    const model = getSummaryModel();
+    const response = await model.invoke([
+      new HumanMessage(
+        `Summarize the following group chat discussion in 2-3 concise sentences. Do not include any intro/outro text, just the summary:\n\n${contentToSummarize}`
+      ),
+    ]);
+    const text = typeof response.content === "string"
+      ? response.content
+      : JSON.stringify(response.content);
+    return text || "Could not generate summary.";
+  } catch (e: any) {
+    const isQuotaError =
+      e?.message?.includes("429") || e?.message?.includes("insufficient_quota");
+    return isQuotaError
+      ? "Summary unavailable: AI quota exhausted. Check your OpenAI billing."
+      : "Failed to generate summary.";
+  }
+};

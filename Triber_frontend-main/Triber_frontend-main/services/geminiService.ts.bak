@@ -1,0 +1,217 @@
+import { GoogleGenAI, Type } from "@google/genai";
+import { AIResponse, AIIntent, Event } from "../types";
+
+// --- Mock Data for Context ---
+const MOCK_EVENTS: Event[] = [
+  {
+    id: "1",
+    title: "Saturday Cricket Match",
+    time: "2023-10-27T10:00:00",
+    location: "Central Park",
+    attendees: 12,
+    hostId: "user2",
+    description: "Friendly cricket match, all levels welcome.",
+    category: "Sports"
+  },
+  {
+    id: "2",
+    title: "Tech Founders Meetup",
+    time: "2023-10-28T18:00:00",
+    location: "Blue Bottle Coffee",
+    attendees: 5,
+    hostId: "user3",
+    description: "Casual networking for early stage founders.",
+    category: "Tech"
+  },
+  {
+    id: "3",
+    title: "Morning Yoga",
+    time: "2023-10-29T07:00:00",
+    location: "Community Center",
+    attendees: 8,
+    hostId: "user4",
+    description: "Sunrise yoga session.",
+    category: "Wellness"
+  }
+];
+
+const SYSTEM_INSTRUCTION = `
+You are the AI Agent for SocialAI, a comprehensive social networking app.
+Your capabilities include managing events, understanding user profiles, summarizing group chats, and helping users connect.
+You have memory of previous interactions in this session.
+
+**APP CONTEXT:**
+- **Chats:** Direct messages and Reddit-style community groups.
+- **Events:** Users can create, join, and view events.
+- **Profile:** Users have bios, professions, interest ratings, and photos.
+
+**CORE RULES:**
+1.  **Broad Understanding:** Do not just focus on events. Understand queries about people, specific groups, or general advice.
+2.  **Safety First:** If a request is illegal, harmful, or explicitly NSFW, return intent "UNSAFE".
+3.  **Proactive Proposals:** If the user is bored, suggest existing events or propose creating a new one.
+4.  **Brief & Human:** Keep the 'message' field conversational, short, and helpful.
+5.  **Suggestions:** Always provide 3-4 short, relevant follow-up suggestions (e.g., "Summarize Tech Group", "Update my profile", "Create event").
+6.  **Context Awareness:** Use the conversation history to answer follow-up questions (e.g., "Where is it?" refers to the previously mentioned event).
+
+**AVAILABLE INTENTS:**
+*   CREATE_EVENT: User wants to organize something.
+*   JOIN_EVENT: User wants to join an existing event.
+*   SEARCH_EVENTS: User asks what is happening.
+*   SEARCH_PEOPLE: User asks about people.
+*   GENERAL_CHAT: General assistance or chat.
+*   CLARIFY: Missing info.
+*   UNSAFE: Policy violation.
+
+**CURRENT CONTEXT:**
+Existing Events: ${JSON.stringify(MOCK_EVENTS.map(e => ({id: e.id, title: e.title, category: e.category, time: e.time})))}
+`;
+
+// Define the response schema
+const responseSchema = {
+  type: Type.OBJECT,
+  properties: {
+    intent: {
+      type: Type.STRING,
+      enum: [
+        "CREATE_EVENT",
+        "JOIN_EVENT",
+        "SEARCH_EVENTS",
+        "SEARCH_PEOPLE",
+        "GENERAL_CHAT",
+        "CLARIFY",
+        "UNSAFE"
+      ],
+      description: "The primary intent of the user."
+    },
+    message: {
+      type: Type.STRING,
+      description: "A short, conversational response to the user."
+    },
+    clarification_question: {
+      type: Type.STRING,
+      description: "If intent is CLARIFY, ask for the missing information here."
+    },
+    proposals: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          id: { type: Type.STRING },
+          title: { type: Type.STRING },
+          time: { type: Type.STRING },
+          location: { type: Type.STRING },
+          attendees: { type: Type.NUMBER },
+          hostId: { type: Type.STRING },
+          description: { type: Type.STRING },
+          category: { type: Type.STRING }
+        }
+      },
+      description: "List of events to suggest (either existing or new proposals)."
+    },
+    safety_flag: {
+      type: Type.BOOLEAN,
+      description: "True if the content was flagged as unsafe."
+    },
+    action_required: {
+      type: Type.BOOLEAN,
+      description: "True if the AI is waiting for a confirmation (e.g., 'Shall I create this event?')."
+    },
+    suggested_actions: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: "3-4 short follow-up suggestions for the user buttons (e.g. 'Show details', 'Join event')"
+    }
+  },
+  required: ["intent", "message"],
+};
+
+// --- In-Memory Conversation History ---
+// In a real app, this would be stored in a database or state management store
+interface ChatHistoryItem {
+  role: string;
+  parts: { text: string }[];
+}
+
+let conversationHistory: ChatHistoryItem[] = [];
+
+export const sendMessageToGemini = async (userMessage: string): Promise<AIResponse> => {
+  const apiKey = process.env.API_KEY;
+  if (!apiKey) {
+    return {
+      intent: AIIntent.GENERAL_CHAT,
+      message: "API Key is missing. Please set the API_KEY environment variable.",
+      suggested_actions: ["Retry", "Check settings"]
+    };
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    
+    // Add user message to history
+    conversationHistory.push({ role: "user", parts: [{ text: userMessage }] });
+
+    // Limit history to last 10 turns to prevent context window overflow (basic implementation)
+    if (conversationHistory.length > 20) {
+        conversationHistory = conversationHistory.slice(conversationHistory.length - 20);
+    }
+
+    const response = await ai.models.generateContent({
+      model: "gemini-2.0-flash",
+      contents: [...conversationHistory], // Pass full history
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        responseMimeType: "application/json",
+        responseSchema: responseSchema,
+      }
+    });
+
+    const responseText = response.text;
+    if (!responseText) {
+      throw new Error("Empty response from AI");
+    }
+
+    // Add model response to history
+    conversationHistory.push({ role: "model", parts: [{ text: responseText }] });
+
+    const data = JSON.parse(responseText) as AIResponse;
+    
+    // Fallback if no suggestions are returned
+    if (!data.suggested_actions || data.suggested_actions.length === 0) {
+        data.suggested_actions = ["Show events near me", "Create an event", "Who is nearby?"];
+    }
+
+    return data;
+
+  } catch (error: any) {
+    console.error("Gemini API Error:", error);
+    const isQuotaError = error?.message?.includes('429') || error?.status === 429 || error?.message?.includes('RESOURCE_EXHAUSTED');
+    const retryMatch = error?.message?.match(/retry in ([\d.]+)s/);
+    const retrySecs = retryMatch ? Math.ceil(parseFloat(retryMatch[1])) : null;
+    const quotaMsg = retrySecs
+      ? `AI quota limit reached. Please retry in ${retrySecs} seconds. Daily free quota resets at midnight Pacific Time.`
+      : `AI daily quota exhausted. Free tier resets at midnight Pacific Time (UTC-8). Check usage at https://ai.dev/rate-limit`;
+    return {
+      intent: AIIntent.GENERAL_CHAT,
+      message: isQuotaError ? quotaMsg : "Sorry, I'm having trouble connecting to the network right now.",
+      suggested_actions: isQuotaError ? ["Try again later"] : ["Try again later"]
+    };
+  }
+};
+
+export const getSummary = async (contentToSummarize: string): Promise<string> => {
+    const apiKey = process.env.API_KEY;
+    if (!apiKey) return "API Key missing.";
+
+    try {
+        const ai = new GoogleGenAI({ apiKey });
+        // Using flash-preview for speed
+        const response = await ai.models.generateContent({
+            model: "gemini-2.5-flash",
+            contents: [{ role: "user", parts: [{ text: `Summarize the following group chat discussion in 2-3 concise sentences. Do not include any intro/outro text, just the summary:\n\n${contentToSummarize}` }] }],
+        });
+        return response.text || "Could not generate summary.";
+    } catch (e: any) {
+        const isQuotaError = e?.message?.includes('429') || e?.message?.includes('RESOURCE_EXHAUSTED');
+        return isQuotaError ? "Summary unavailable: AI quota exhausted. Resets at midnight Pacific Time." : "Failed to generate summary.";
+    }
+};

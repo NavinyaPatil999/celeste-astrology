@@ -1,0 +1,7 @@
+{
+  "name": "Triber AI - Network & Meet",
+  "description": "A mobile-first AI-powered networking and meetup app where your AI agent manages your social life.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}
